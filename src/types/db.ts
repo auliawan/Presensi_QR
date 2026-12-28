@@ -1,0 +1,62 @@
+export type WorkspaceRole = 'owner' | 'admin';
+export type AttendanceStatus = 'hadir' | 'izin' | 'sakit' | 'alpa';
+export type AttendanceMethod = 'qr' | 'manual';
+
+export interface Workspace {
+  id: string;
+  owner_id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface WorkspaceMembership {
+  role: WorkspaceRole;
+  workspace: Workspace;
+}
+
+export interface WorkspaceMemberInfo {
+  user_id: string;
+  email: string;
+  role: WorkspaceRole;
+}
+
+export interface WorkspaceInvite {
+  workspace_id: string;
+  email: string;
+  role: WorkspaceRole;
+  created_at: string;
+}
+
+export type WorkspaceRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface WorkspaceRequest {
+  id: string;
+  user_id: string;
+  workspace_name: string;
+  status: WorkspaceRequestStatus;
+  created_at: string;
+}
+
+export interface SuperadminWorkspaceRequest extends WorkspaceRequest {
+  email: string;
+}
+
+export interface Participant {
+  id: string;
+  workspace_id: string;
+  external_id: string;
+  name: string;
+  group_name: string | null;
+  qr_token: string;
+  created_at: string;
+}
+
+export interface Attendance {
+  id: string;
+  workspace_id: string;
+  participant_id: string;
+  date: string;
+  checked_in_at: string;
+  status: AttendanceStatus;
+  method: AttendanceMethod;
+}
