@@ -9,8 +9,14 @@ export function formatAuthError(message: string): string {
   if (normalized.includes('user already registered')) {
     return 'Email sudah terdaftar. Silakan masuk.';
   }
-  if (normalized.includes('password should be at least')) {
-    return 'Password minimal 6 karakter.';
+  if (normalized.includes('password should be at least') || normalized.includes('weak password')) {
+    return 'Password terlalu lemah. Gunakan minimal 6 karakter dengan kombinasi yang lebih kuat.';
+  }
+  if (normalized.includes('new password should be different')) {
+    return 'Password baru harus berbeda dari password saat ini.';
+  }
+  if (normalized.includes('expired') || normalized.includes('invalid') && normalized.includes('token')) {
+    return 'Tautan reset password tidak valid atau sudah kedaluwarsa.';
   }
   if (normalized.includes('rate limit')) {
     return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';

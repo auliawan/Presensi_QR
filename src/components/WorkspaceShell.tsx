@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { getJakartaDate } from '../lib/date';
 import type { Workspace, WorkspaceMembership, WorkspaceRole } from '../types/db';
+import { AnnouncementsPage } from './AnnouncementsPage';
 import { ApprovalsPage } from './ApprovalsPage';
 import { ParticipantsPage } from './ParticipantsPage';
 import { RecapPage } from './RecapPage';
@@ -14,7 +15,14 @@ interface WorkspaceShellProps {
   session: Session;
 }
 
-type NavKey = 'scan' | 'rekap' | 'peserta' | 'pengaturan' | 'persetujuan' | 'ajukan';
+type NavKey =
+  | 'scan'
+  | 'rekap'
+  | 'peserta'
+  | 'pengumuman'
+  | 'pengaturan'
+  | 'persetujuan'
+  | 'ajukan';
 
 interface RawMembershipRow {
   role: WorkspaceRole;
@@ -52,7 +60,7 @@ export function WorkspaceShell({ client, session }: WorkspaceShellProps) {
     const [membersRes, superadminRes] = await Promise.all([
       client
         .from('workspace_members')
-        .select('role, workspaces ( id, owner_id, name, created_at )')
+        .select('role, workspaces ( id, owner_id, name, code, created_at )')
         .eq('user_id', user.id),
       client.rpc('is_superadmin'),
     ]);
@@ -83,10 +91,8 @@ export function WorkspaceShell({ client, session }: WorkspaceShellProps) {
       if (prev && list.some((m) => m.workspace.id === prev)) return prev;
       return list[0]?.workspace.id ?? null;
     });
-    const hasOwned = list.some((m) => m.role === 'owner');
     setActiveNav((prev) => {
       if (list.length === 0 && superadminFlag) return 'persetujuan';
-      if (prev === 'ajukan' && hasOwned) return 'peserta';
       if (prev === 'persetujuan' && !superadminFlag) return 'peserta';
       return prev;
     });
@@ -139,19 +145,16 @@ export function WorkspaceShell({ client, session }: WorkspaceShellProps) {
 
   const active =
     memberships.find((m) => m.workspace.id === activeWorkspaceId) ?? null;
-  const ownsAnyWorkspace = memberships.some((m) => m.role === 'owner');
 
   const navItems: { key: NavKey; label: string }[] = active
     ? [
         { key: 'scan', label: 'Scan' },
         { key: 'rekap', label: 'Rekap' },
         { key: 'peserta', label: 'Peserta' },
+        { key: 'pengumuman', label: 'Pengumuman' },
         { key: 'pengaturan', label: 'Pengaturan' },
         ...(isSuperadmin
           ? [{ key: 'persetujuan' as const, label: 'Persetujuan' }]
-          : []),
-        ...(!isSuperadmin && !ownsAnyWorkspace
-          ? [{ key: 'ajukan' as const, label: 'Ajukan workspace' }]
           : []),
       ]
     : isSuperadmin
@@ -249,7 +252,10 @@ export function WorkspaceShell({ client, session }: WorkspaceShellProps) {
             <select
               id="workspace-select"
               value={activeWorkspaceId ?? ''}
-              onChange={(e) => setActiveWorkspaceId(e.target.value)}
+              onChange={(e) => {
+                setActiveWorkspaceId(e.target.value);
+                if (activeNav === 'ajukan') setActiveNav('peserta');
+              }}
               className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
             >
               {memberships.map((m) => (
@@ -263,6 +269,17 @@ export function WorkspaceShell({ client, session }: WorkspaceShellProps) {
               {loadingWorkspaces ? 'Memuat...' : 'Belum ada workspace'}
             </p>
           )}
+          <button
+            type="button"
+            onClick={() => setActiveNav('ajukan')}
+            className={`mt-2 w-full rounded-md border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+              activeNav === 'ajukan'
+                ? 'border-accent bg-blue-50 text-accent'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            + Ajukan workspace baru
+          </button>
         </div>
 
         <nav className="flex gap-1 overflow-x-auto px-2 py-2 md:flex-1 md:flex-col md:p-3">
@@ -356,7 +373,7 @@ export function WorkspaceShell({ client, session }: WorkspaceShellProps) {
             <ApprovalsPage client={client} onApproved={loadWorkspaces} />
           )}
 
-          {!loadingWorkspaces && activeNav === 'ajukan' && !isSuperadmin && (
+          {!loadingWorkspaces && activeNav === 'ajukan' && (
             <WorkspaceRequestCard
               client={client}
               userId={user.id}
@@ -417,11 +434,17 @@ export function WorkspaceShell({ client, session }: WorkspaceShellProps) {
                     workspace={active.workspace}
                     onTodayCountChange={handleTodayAttendanceCountChange}
                   />
+                ) : activeNav === 'pengumuman' ? (
+                  <AnnouncementsPage
+                    client={client}
+                    workspace={active.workspace}
+                  />
                 ) : (
                   <SettingsPage
                     client={client}
                     workspace={active.workspace}
                     role={active.role}
+                    userEmail={user.email ?? ''}
                     onWorkspaceRenamed={handleWorkspaceRenamed}
                   />
                 )}

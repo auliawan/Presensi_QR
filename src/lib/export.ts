@@ -7,6 +7,7 @@ export interface AttendanceExportRow {
   id: string;
   nama: string;
   kelompok: string;
+  kategori: string;
   status: string;
   metode: string;
 }
@@ -17,6 +18,7 @@ const HEADERS = [
   'ID',
   'Nama',
   'Kelompok',
+  'Kategori',
   'Status',
   'Metode',
 ] as const;
@@ -49,6 +51,7 @@ export function serializeAttendanceCsv(rows: AttendanceExportRow[]): string {
         row.id,
         row.nama,
         row.kelompok,
+        row.kategori,
         row.status,
         row.metode,
       ]
@@ -82,6 +85,7 @@ export function downloadAttendanceExcel(
       r.id,
       r.nama,
       r.kelompok,
+      r.kategori,
       r.status,
       r.metode,
     ]),
@@ -94,6 +98,7 @@ export function downloadAttendanceExcel(
     { wch: 16 }, // ID
     { wch: 28 }, // Nama
     { wch: 18 }, // Kelompok
+    { wch: 24 }, // Kategori
     { wch: 10 }, // Status
     { wch: 10 }, // Metode
   ];

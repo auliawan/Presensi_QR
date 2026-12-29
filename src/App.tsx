@@ -1,12 +1,42 @@
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { AuthForm } from './components/AuthForm';
+import { ParticipantPortalPage } from './components/ParticipantPortalPage';
+import { ResetPasswordPage } from './components/ResetPasswordPage';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+
+function readRecoveryState(): { active: boolean; linkError: string | null } {
+  const search = new URLSearchParams(window.location.search);
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const isResetPath =
+    search.get('mode') === 'reset-password' ||
+    search.get('type') === 'recovery' ||
+    hash.get('type') === 'recovery';
+
+  const errorCode = hash.get('error_code') ?? search.get('error_code');
+  const errorParam = hash.get('error') ?? search.get('error');
+  if (errorParam || errorCode) {
+    return {
+      active: true,
+      linkError:
+        'Tautan reset password tidak valid atau sudah kedaluwarsa. Minta tautan baru dari halaman masuk.',
+    };
+  }
+
+  return { active: isResetPath, linkError: null };
+}
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [checkingSession, setCheckingSession] = useState(isSupabaseConfigured);
+  const [recovery, setRecovery] = useState<{
+    active: boolean;
+    linkError: string | null;
+  }>(() => readRecoveryState());
+  const [participantMode, setParticipantMode] = useState<boolean>(
+    () => new URLSearchParams(window.location.search).get('mode') === 'peserta'
+  );
 
   useEffect(() => {
     if (!supabase) return;
@@ -20,8 +50,11 @@ export default function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecovery({ active: true, linkError: null });
+      }
     });
 
     return () => {
@@ -29,6 +62,11 @@ export default function App() {
       subscription.unsubscribe();
     };
   }, []);
+
+  function exitRecoveryMode() {
+    window.history.replaceState({}, document.title, window.location.pathname);
+    setRecovery({ active: false, linkError: null });
+  }
 
   if (!supabase) {
     return (
@@ -57,8 +95,43 @@ export default function App() {
     );
   }
 
+  function openParticipantPortal() {
+    window.history.replaceState({}, document.title, `${window.location.pathname}?mode=peserta`);
+    setParticipantMode(true);
+  }
+
+  function closeParticipantPortal() {
+    window.history.replaceState({}, document.title, window.location.pathname);
+    setParticipantMode(false);
+  }
+
+  if (recovery.active) {
+    return (
+      <ResetPasswordPage
+        client={supabase}
+        hasSession={Boolean(session)}
+        linkError={recovery.linkError}
+        onDone={exitRecoveryMode}
+      />
+    );
+  }
+
+  if (participantMode) {
+    return (
+      <ParticipantPortalPage
+        client={supabase}
+        onBackToLogin={closeParticipantPortal}
+      />
+    );
+  }
+
   if (!session) {
-    return <AuthForm client={supabase} />;
+    return (
+      <AuthForm
+        client={supabase}
+        onOpenParticipantPortal={openParticipantPortal}
+      />
+    );
   }
 
   return <WorkspaceShell client={supabase} session={session} />;

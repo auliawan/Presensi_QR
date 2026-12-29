@@ -10,7 +10,9 @@ import {
 import type {
   AttendanceMethod,
   AttendanceStatus,
+  Category,
   Participant,
+  ParticipantCategory,
   Workspace,
 } from '../types/db';
 
@@ -49,9 +51,12 @@ export function RecapPage({
   const [rangeStart, setRangeStart] = useState(today);
   const [rangeEnd, setRangeEnd] = useState(today);
   const [selectedGroup, setSelectedGroup] = useState('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState('');
   const [query, setQuery] = useState('');
 
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [participantCategories, setParticipantCategories] = useState<ParticipantCategory[]>([]);
   const [records, setRecords] = useState<AttendanceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +79,7 @@ export function RecapPage({
       return;
     }
 
-    const [participantRes, attendanceRes] = await Promise.all([
+    const [participantRes, attendanceRes, categoryRes] = await Promise.all([
       client
         .from('participants')
         .select('id, workspace_id, external_id, name, group_name, qr_token, created_at')
@@ -88,6 +93,11 @@ export function RecapPage({
         .lte('date', endDate)
         .order('date', { ascending: false })
         .order('checked_in_at', { ascending: false }),
+      client
+        .from('categories')
+        .select('id, workspace_id, name, created_at')
+        .eq('workspace_id', workspace.id)
+        .order('name', { ascending: true }),
     ]);
 
     if (participantRes.error) {
@@ -100,10 +110,39 @@ export function RecapPage({
       setLoading(false);
       return;
     }
+    if (categoryRes.error) {
+      setError(`Gagal memuat kategori: ${categoryRes.error.message}`);
+      setLoading(false);
+      return;
+    }
 
     const nextParticipants = (participantRes.data ?? []) as Participant[];
     const nextRecords = (attendanceRes.data ?? []) as AttendanceRow[];
+    const nextCategories = (categoryRes.data ?? []) as Category[];
+
+    let links: ParticipantCategory[] = [];
+    if (nextCategories.length > 0 && nextParticipants.length > 0) {
+      const { data: linkData, error: linkError } = await client
+        .from('participant_categories')
+        .select('participant_id, category_id')
+        .in(
+          'category_id',
+          nextCategories.map((c) => c.id)
+        );
+      if (linkError) {
+        setError(`Gagal memuat relasi kategori: ${linkError.message}`);
+        setLoading(false);
+        return;
+      }
+      links = (linkData ?? []) as ParticipantCategory[];
+    }
+
     setParticipants(nextParticipants);
+    setCategories(nextCategories);
+    setParticipantCategories(links);
+    setSelectedCategoryId((prev) =>
+      prev && nextCategories.some((c) => c.id === prev) ? prev : ''
+    );
     setRecords(nextRecords);
 
     if (filterMode === 'single' && selectedDate === today) {
@@ -132,6 +171,38 @@ export function RecapPage({
     return map;
   }, [participants]);
 
+  const categoryById = useMemo(() => {
+    const map = new Map<string, Category>();
+    for (const c of categories) map.set(c.id, c);
+    return map;
+  }, [categories]);
+
+  const categoryIdsByParticipant = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const link of participantCategories) {
+      if (!categoryById.has(link.category_id)) continue;
+      const existing = map.get(link.participant_id) ?? [];
+      existing.push(link.category_id);
+      map.set(link.participant_id, existing);
+    }
+    for (const ids of map.values()) {
+      ids.sort((a, b) =>
+        (categoryById.get(a)?.name ?? '').localeCompare(
+          categoryById.get(b)?.name ?? ''
+        )
+      );
+    }
+    return map;
+  }, [categoryById, participantCategories]);
+
+  const getCategoryNames = useCallback(
+    (participantId: string) =>
+      (categoryIdsByParticipant.get(participantId) ?? [])
+        .map((id) => categoryById.get(id)?.name ?? '')
+        .filter(Boolean),
+    [categoryById, categoryIdsByParticipant]
+  );
+
   const groupOptions = useMemo(() => {
     const set = new Set<string>();
     for (const p of participants) {
@@ -146,6 +217,10 @@ export function RecapPage({
     (p: Participant | undefined) => {
       if (!p) return false;
       if (selectedGroup && (p.group_name ?? '') !== selectedGroup) return false;
+      if (selectedCategoryId) {
+        const ids = categoryIdsByParticipant.get(p.id) ?? [];
+        if (!ids.includes(selectedCategoryId)) return false;
+      }
       if (normalizedQuery) {
         return (
           p.name.toLowerCase().includes(normalizedQuery) ||
@@ -154,7 +229,7 @@ export function RecapPage({
       }
       return true;
     },
-    [normalizedQuery, selectedGroup]
+    [categoryIdsByParticipant, normalizedQuery, selectedCategoryId, selectedGroup]
   );
 
   const filteredRecords = useMemo(
@@ -162,13 +237,18 @@ export function RecapPage({
     [matchesParticipantFilter, participantById, records]
   );
 
-  // Single-date summary is scoped to the selected group (not text search) so totals reconcile cleanly.
+  // Single-date summary is scoped to the selected group and category (not text search) so totals reconcile cleanly.
   const groupParticipants = useMemo(
     () =>
-      selectedGroup
-        ? participants.filter((p) => (p.group_name ?? '') === selectedGroup)
-        : participants,
-    [participants, selectedGroup]
+      participants.filter((p) => {
+        if (selectedGroup && (p.group_name ?? '') !== selectedGroup) return false;
+        if (selectedCategoryId) {
+          const ids = categoryIdsByParticipant.get(p.id) ?? [];
+          if (!ids.includes(selectedCategoryId)) return false;
+        }
+        return true;
+      }),
+    [categoryIdsByParticipant, participants, selectedCategoryId, selectedGroup]
   );
 
   const recordedIdsForSelectedDate = useMemo(
@@ -301,6 +381,7 @@ export function RecapPage({
         id: p?.external_id ?? '',
         nama: p?.name ?? '',
         kelompok: p?.group_name ?? '',
+        kategori: p ? getCategoryNames(p.id).join(', ') : '',
         status: STATUS_LABEL[row.status],
         metode: row.method === 'qr' ? 'QR' : 'Manual',
       };
@@ -428,7 +509,29 @@ export function RecapPage({
             </select>
           </div>
 
-          <div className={filterMode === 'single' ? 'lg:col-span-2' : ''}>
+          <div>
+            <label
+              htmlFor="recap-category"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              Kategori
+            </label>
+            <select
+              id="recap-category"
+              value={selectedCategoryId}
+              onChange={(e) => setSelectedCategoryId(e.target.value)}
+              className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
+            >
+              <option value="">Semua kategori</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
             <label
               htmlFor="recap-search"
               className="mb-1 block text-xs font-medium text-slate-700"
@@ -461,6 +564,7 @@ export function RecapPage({
           <div className="border-b border-slate-200 px-4 py-2.5 text-xs font-medium uppercase tracking-wider text-slate-500">
             Ringkasan {selectedDate}
             {selectedGroup ? ` · ${selectedGroup}` : ''}
+            {selectedCategoryId ? ` · ${categoryById.get(selectedCategoryId)?.name ?? ''}` : ''}
           </div>
           <dl className="grid grid-cols-2 divide-x divide-y divide-slate-200 sm:grid-cols-4 sm:divide-y-0">
             <div className="px-4 py-3">
@@ -527,7 +631,11 @@ export function RecapPage({
           </div>
         ) : filteredRecords.length === 0 ? (
           <div className="px-4 py-10 text-center text-sm text-slate-600">
-            {filterMode === 'single' && selectedDate === today && !selectedGroup && !query
+            {filterMode === 'single' &&
+            selectedDate === today &&
+            !selectedGroup &&
+            !selectedCategoryId &&
+            !query
               ? 'Belum ada presensi hari ini. Buka halaman Scan untuk mulai.'
               : 'Tidak ada catatan presensi yang cocok dengan filter ini.'}
           </div>
@@ -541,6 +649,7 @@ export function RecapPage({
                   <th className="px-3 py-2.5">ID</th>
                   <th className="px-3 py-2.5">Nama</th>
                   <th className="px-3 py-2.5">Kelompok</th>
+                  <th className="px-3 py-2.5">Kategori</th>
                   <th className="px-3 py-2.5">Status</th>
                   <th className="px-3 py-2.5">Metode</th>
                   <th className="px-3 py-2.5 text-right">Aksi</th>
@@ -565,6 +674,26 @@ export function RecapPage({
                       </td>
                       <td className="px-3 py-2 text-slate-600">
                         {p?.group_name ?? '—'}
+                      </td>
+                      <td className="px-3 py-2">
+                        {(() => {
+                          const names = p ? getCategoryNames(p.id) : [];
+                          if (names.length === 0) {
+                            return <span className="text-slate-400">—</span>;
+                          }
+                          return (
+                            <div className="flex flex-wrap gap-1">
+                              {names.map((name) => (
+                                <span
+                                  key={name}
+                                  className="rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700"
+                                >
+                                  {name}
+                                </span>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-2">
                         <select

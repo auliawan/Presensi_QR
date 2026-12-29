@@ -6,9 +6,10 @@ type AuthMode = 'login' | 'register' | 'reset';
 
 interface AuthFormProps {
   client: SupabaseClient;
+  onOpenParticipantPortal: () => void;
 }
 
-export function AuthForm({ client }: AuthFormProps) {
+export function AuthForm({ client, onOpenParticipantPortal }: AuthFormProps) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -77,13 +78,15 @@ export function AuthForm({ client }: AuthFormProps) {
 
       const { error: resetError } = await client.auth.resetPasswordForEmail(
         cleanEmail,
-        { redirectTo: window.location.origin }
+        { redirectTo: `${window.location.origin}/?mode=reset-password` }
       );
-      if (resetError) {
+      if (resetError && resetError.message.toLowerCase().includes('rate limit')) {
         setError(formatAuthError(resetError.message));
         return;
       }
-      setNotice('Tautan reset password dikirim ke email Anda jika akun terdaftar.');
+      setNotice(
+        'Jika email terdaftar, tautan reset password telah dikirim. Periksa kotak masuk atau folder spam.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -226,30 +229,41 @@ export function AuthForm({ client }: AuthFormProps) {
           </button>
         </form>
 
-        <div className="mt-5 border-t border-slate-200 pt-4 text-center text-sm text-slate-600">
-          {mode === 'login' ? (
-            <>
-              Belum punya akun?{' '}
-              <button
-                type="button"
-                onClick={() => switchMode('register')}
-                className="font-medium text-accent hover:text-accent-hover"
-              >
-                Daftar
-              </button>
-            </>
-          ) : (
-            <>
-              Sudah punya akun?{' '}
-              <button
-                type="button"
-                onClick={() => switchMode('login')}
-                className="font-medium text-accent hover:text-accent-hover"
-              >
-                Masuk
-              </button>
-            </>
-          )}
+        <div className="mt-5 space-y-2 border-t border-slate-200 pt-4 text-center text-sm text-slate-600">
+          <div>
+            {mode === 'login' ? (
+              <>
+                Belum punya akun?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode('register')}
+                  className="font-medium text-accent hover:text-accent-hover"
+                >
+                  Daftar
+                </button>
+              </>
+            ) : (
+              <>
+                Sudah punya akun?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="font-medium text-accent hover:text-accent-hover"
+                >
+                  Masuk
+                </button>
+              </>
+            )}
+          </div>
+          <div>
+            <button
+              type="button"
+              onClick={onOpenParticipantPortal}
+              className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
+            >
+              Saya peserta (cek kehadiran & pengumuman)
+            </button>
+          </div>
         </div>
       </div>
     </main>

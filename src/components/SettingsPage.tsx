@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { formatAuthError } from '../lib/authErrors';
 import type {
   Workspace,
   WorkspaceInvite,
@@ -11,6 +12,7 @@ interface SettingsPageProps {
   client: SupabaseClient;
   workspace: Workspace;
   role: WorkspaceRole;
+  userEmail: string;
   onWorkspaceRenamed?: (name: string) => void;
 }
 
@@ -18,6 +20,7 @@ export function SettingsPage({
   client,
   workspace,
   role,
+  userEmail,
   onWorkspaceRenamed,
 }: SettingsPageProps) {
   const isOwner = role === 'owner';
@@ -39,6 +42,14 @@ export function SettingsPage({
 
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const loadSettingsData = useCallback(async () => {
     setLoading(true);
@@ -206,6 +217,52 @@ export function SettingsPage({
     await loadSettingsData();
   }
 
+  async function handleChangePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordError(null);
+    setPasswordNotice(null);
+
+    if (!currentPassword) {
+      setPasswordError('Password saat ini wajib diisi.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setPasswordError('Password baru minimal 6 karakter.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Konfirmasi password baru tidak cocok.');
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      const { error: verifyError } = await client.auth.signInWithPassword({
+        email: userEmail,
+        password: currentPassword,
+      });
+      if (verifyError) {
+        setPasswordError('Password saat ini salah.');
+        return;
+      }
+
+      const { error: updateError } = await client.auth.updateUser({
+        password: newPassword,
+      });
+      if (updateError) {
+        setPasswordError(formatAuthError(updateError.message));
+        return;
+      }
+
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordNotice('Password akun berhasil diganti.');
+    } finally {
+      setChangingPassword(false);
+    }
+  }
+
   return (
     <div className="space-y-4">
       <section className="rounded-lg border border-slate-200 bg-white p-4">
@@ -248,6 +305,33 @@ export function SettingsPage({
           <p role="status" className="mt-2 text-sm text-green-700">
             {renameMessage}
           </p>
+        )}
+
+        {isOwner && (
+          <div className="mt-4 border-t border-slate-200 pt-3">
+            <div className="text-xs font-medium text-slate-700">
+              Kode workspace (untuk halaman peserta)
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <code className="rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm font-semibold tracking-wider text-slate-900">
+                {workspace.code}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(workspace.code);
+                  setCopiedCode(true);
+                  window.setTimeout(() => setCopiedCode(false), 1800);
+                }}
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {copiedCode ? 'Tersalin' : 'Salin'}
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Bagikan kode ini bersama ID peserta agar peserta dapat membuka halaman cek kehadiran.
+            </p>
+          </div>
         )}
       </section>
 
@@ -428,6 +512,92 @@ export function SettingsPage({
           )}
         </section>
       )}
+
+      <section className="rounded-lg border border-slate-200 bg-white p-4">
+        <h2 className="text-sm font-semibold text-slate-900">
+          Ganti password akun
+        </h2>
+        <p className="mt-0.5 text-xs text-slate-600">
+          Berlaku untuk akun Anda ({userEmail}). Masukkan password saat ini untuk verifikasi.
+        </p>
+        <form
+          onSubmit={(e) => void handleChangePassword(e)}
+          className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3"
+          noValidate
+        >
+          <div>
+            <label
+              htmlFor="current-password"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              Password saat ini
+            </label>
+            <input
+              id="current-password"
+              type="password"
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="new-password"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              Password baru
+            </label>
+            <input
+              id="new-password"
+              type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Minimal 6 karakter"
+              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="confirm-new-password"
+              className="mb-1 block text-xs font-medium text-slate-700"
+            >
+              Konfirmasi password baru
+            </label>
+            <input
+              id="confirm-new-password"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Ulangi password baru"
+              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
+            />
+          </div>
+          <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm">
+              {passwordError && (
+                <span role="alert" className="text-red-700">
+                  {passwordError}
+                </span>
+              )}
+              {passwordNotice && (
+                <span role="status" className="text-green-700">
+                  {passwordNotice}
+                </span>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={changingPassword}
+              className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+            >
+              {changingPassword ? 'Menyimpan...' : 'Ganti password'}
+            </button>
+          </div>
+        </form>
+      </section>
     </div>
   );
 }
